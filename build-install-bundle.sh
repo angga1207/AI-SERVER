@@ -12,7 +12,8 @@ mkdir -p "$OUTPUT_DIR"
 rm -f "$OUTPUT_DIR/$BUNDLE_NAME.tar.gz"
 mkdir -p "$STAGING_DIR/$BUNDLE_NAME"
 
-cp "$ROOT_DIR/install-ai-server.sh" "$ROOT_DIR/INSTALL-UBUNTU.md" "$STAGING_DIR/$BUNDLE_NAME/"
+cp "$ROOT_DIR/install-ai-server.sh" "$ROOT_DIR/install-web-search.sh" \
+  "$ROOT_DIR/INSTALL-UBUNTU.md" "$STAGING_DIR/$BUNDLE_NAME/"
 rsync -a \
   --exclude node_modules --exclude .next --exclude .git \
   --exclude .env.local --exclude .env.production \

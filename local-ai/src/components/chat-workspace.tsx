@@ -12,11 +12,24 @@ const STARTERS = [
   { icon: "↗", title: "Susun sebuah rencana", prompt: "Susun rencana belajar AI lokal selama 30 hari." },
 ];
 
-function makeId() { return crypto.randomUUID(); }
+function makeId() {
+  const webCrypto = globalThis.crypto;
+  if (typeof webCrypto?.randomUUID === "function") return webCrypto.randomUUID();
+
+  if (typeof webCrypto?.getRandomValues === "function") {
+    const bytes = webCrypto.getRandomValues(new Uint8Array(16));
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0"));
+    return `${hex.slice(0, 4).join("")}-${hex.slice(4, 6).join("")}-${hex.slice(6, 8).join("")}-${hex.slice(8, 10).join("")}-${hex.slice(10).join("")}`;
+  }
+
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+}
 function newConversation(): Conversation { return { id: makeId(), title: "Percakapan baru", messages: [], updatedAt: Date.now() }; }
 function titleFrom(text: string) { return text.trim().replace(/\s+/g, " ").slice(0, 42) || "Percakapan baru"; }
 
-function Icon({ name, size = 18 }: { name: "plus" | "chat" | "trash" | "menu" | "send" | "stop" | "refresh" | "copy"; size?: number }) {
+function Icon({ name, size = 18 }: { name: "plus" | "chat" | "trash" | "menu" | "send" | "stop" | "refresh" | "copy" | "globe"; size?: number }) {
   const paths = {
     plus: <><path d="M12 5v14M5 12h14" /></>,
     chat: <><path d="M21 15a4 4 0 0 1-4 4H8l-5 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4Z" /></>,
@@ -26,6 +39,7 @@ function Icon({ name, size = 18 }: { name: "plus" | "chat" | "trash" | "menu" | 
     stop: <rect x="6" y="6" width="12" height="12" rx="2" />,
     refresh: <><path d="M20 11a8 8 0 1 0-2.3 5.7" /><path d="M20 4v7h-7" /></>,
     copy: <><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M15 9V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h3" /></>,
+    globe: <><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18" /></>,
   };
   return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name]}</svg>;
 }
@@ -41,6 +55,8 @@ export function ChatWorkspace() {
   const [model, setModel] = useState("llama3.1:8b");
   const [models, setModels] = useState<string[]>(["llama3.1:8b"]);
   const [online, setOnline] = useState<boolean | null>(null);
+  const [webSearch, setWebSearch] = useState(false);
+  const [webSearchAvailable, setWebSearchAvailable] = useState(false);
   const [streaming, setStreaming] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [error, setError] = useState("");
@@ -72,8 +88,10 @@ export function ChatWorkspace() {
   const checkServer = useCallback(async () => {
     try {
       const response = await fetch("/api/models", { cache: "no-store" });
-      const data = await response.json() as { models?: string[]; defaultModel?: string };
+      const data = await response.json() as { models?: string[]; defaultModel?: string; webSearchEnabled?: boolean };
       setOnline(response.ok);
+      setWebSearchAvailable(Boolean(data.webSearchEnabled));
+      if (!data.webSearchEnabled) setWebSearch(false);
       if (data.models?.length) setModels(data.models);
       if (data.defaultModel) setModel((current) => data.models?.includes(current) ? current : data.defaultModel!);
     } catch { setOnline(false); }
@@ -114,7 +132,7 @@ export function ChatWorkspace() {
     try {
       const response = await fetch("/api/chat", {
         method: "POST", headers: { "Content-Type": "application/json" }, signal: controller.signal,
-        body: JSON.stringify({ model, messages }),
+        body: JSON.stringify({ model, messages, webSearch }),
       });
       if (!response.ok || !response.body) {
         const data = await response.json().catch(() => ({})) as { error?: string };
@@ -220,7 +238,7 @@ export function ChatWorkspace() {
             </div>
           ) : (
             <div className="mx-auto max-w-3xl px-4 py-8 sm:px-7">
-              {active.messages.map((message) => <Message key={message.id} message={message} streaming={streaming && message === active.messages.at(-1)} />)}
+              {active.messages.map((message) => <Message key={message.id} message={message} streaming={streaming && message === active.messages.at(-1)} webSearch={webSearch} />)}
               {error && <div role="alert" className="mb-5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"><strong>Koneksi gagal.</strong> {error}</div>}
               {!streaming && active.messages.at(-1)?.role === "assistant" && <button onClick={regenerate} className="mx-auto flex items-center gap-2 rounded-lg border border-[var(--line)] bg-white px-3 py-2 text-xs text-[var(--muted)] hover:text-[var(--ink)]"><Icon name="refresh" size={14} /> Buat ulang jawaban</button>}
               <div ref={endRef} />
@@ -231,6 +249,16 @@ export function ChatWorkspace() {
         <footer className="shrink-0 bg-gradient-to-t from-[var(--panel)] via-[var(--panel)] to-transparent px-4 pb-4 pt-3 sm:px-7 sm:pb-6">
           <div className="mx-auto max-w-3xl">
             <div className="flex items-end gap-2 rounded-2xl border border-[#cfcec5] bg-white p-2.5 shadow-[0_8px_28px_rgba(31,45,38,.08)] focus-within:border-[#8ba08f]">
+              <button
+                type="button"
+                onClick={() => setWebSearch((enabled) => !enabled)}
+                disabled={!webSearchAvailable || streaming}
+                aria-pressed={webSearch}
+                title={webSearchAvailable ? "Gunakan pencarian web untuk pesan berikutnya" : "Web Search belum dikonfigurasi pada server"}
+                className={`flex h-10 shrink-0 items-center gap-1.5 rounded-xl px-2.5 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-35 ${webSearch ? "bg-[var(--moss)] text-white" : "bg-[#eef0eb] text-[var(--muted)] hover:bg-[#e2e7df]"}`}
+              >
+                <Icon name="globe" size={16} /><span className="hidden sm:inline">Web</span>
+              </button>
               <textarea ref={textareaRef} value={input} onChange={(event) => { setInput(event.target.value); event.target.style.height = "auto"; event.target.style.height = `${Math.min(event.target.scrollHeight, 160)}px`; }} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); submit(); } }} rows={1} placeholder="Tulis pesan untuk AI..." className="max-h-40 min-h-10 flex-1 resize-none bg-transparent px-2 py-2.5 text-sm leading-5 outline-none placeholder:text-[#9aa29d]" />
               {streaming ? <button onClick={() => abortRef.current?.abort()} aria-label="Hentikan jawaban" className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-[#27342d] text-white hover:bg-black"><Icon name="stop" size={16} /></button> : <button onClick={() => submit()} disabled={!input.trim()} aria-label="Kirim pesan" className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-[var(--moss)] text-white transition hover:bg-[var(--moss-dark)] disabled:cursor-not-allowed disabled:opacity-35"><Icon name="send" size={17} /></button>}
             </div>
@@ -242,7 +270,7 @@ export function ChatWorkspace() {
   );
 }
 
-function Message({ message, streaming }: { message: ChatMessage; streaming: boolean }) {
+function Message({ message, streaming, webSearch }: { message: ChatMessage; streaming: boolean; webSearch: boolean }) {
   const [copied, setCopied] = useState(false);
   const isUser = message.role === "user";
   async function copy() { await navigator.clipboard.writeText(message.content); setCopied(true); setTimeout(() => setCopied(false), 1200); }
@@ -250,7 +278,7 @@ function Message({ message, streaming }: { message: ChatMessage; streaming: bool
   return <article className={`group mb-7 flex gap-3.5 ${isUser ? "flex-row-reverse" : ""}`}>
     <div className={`grid h-8 w-8 shrink-0 place-items-center rounded-full text-xs font-semibold ${isUser ? "bg-[#dcd9cf] text-[#59655e]" : "bg-[var(--moss)] text-[var(--lime)]"}`}>{isUser ? "A" : "✦"}</div>
     <div className={`min-w-0 ${isUser ? "max-w-[82%] rounded-2xl rounded-tr-md bg-[#e8e5dc] px-4 py-3 text-sm leading-6" : "flex-1 pt-1"}`}>
-      {isUser ? message.content : message.content ? <div className="prose-ai text-sm"><ReactMarkdown remarkPlugins={[remarkGfm]}>{message.content}</ReactMarkdown></div> : <div className="flex h-6 items-center gap-1 text-[var(--moss)]"><span className="thinking-dot">●</span><span className="thinking-dot">●</span><span className="thinking-dot">●</span></div>}
+      {isUser ? message.content : message.content ? <div className="prose-ai text-sm"><ReactMarkdown remarkPlugins={[remarkGfm]}>{message.content}</ReactMarkdown></div> : <div className="flex h-6 items-center gap-1.5 text-[var(--moss)]"><span className="thinking-dot">●</span><span className="thinking-dot">●</span><span className="thinking-dot">●</span>{webSearch && <span className="ml-1 text-xs text-[var(--muted)]">Mencari web…</span>}</div>}
       {!isUser && message.content && <button onClick={copy} className="mt-2 flex items-center gap-1.5 text-[10px] text-[#8b958f] opacity-0 transition hover:text-[var(--ink)] group-hover:opacity-100 focus:opacity-100"><Icon name="copy" size={12} /> {copied ? "Tersalin" : "Salin"}</button>}
       {streaming && message.content && <span className="ml-1 inline-block h-4 w-1 animate-pulse bg-[var(--moss)] align-middle" />}
     </div>

@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getDefaultModel, ollamaFetch } from "@/lib/ollama";
+import { buildWebContext, formatWebSources, isWebSearchConfigured, searchWeb } from "@/lib/web-search";
 import type { ChatMessage } from "@/lib/types";
 
-interface ChatBody { messages?: ChatMessage[]; model?: string }
+interface ChatBody { messages?: ChatMessage[]; model?: string; webSearch?: boolean }
 interface OllamaChunk { message?: { content?: string }; error?: string }
 
 export const dynamic = "force-dynamic";
@@ -20,13 +21,31 @@ export async function POST(request: NextRequest) {
   if (messages.length > 100) return NextResponse.json({ error: "Percakapan terlalu panjang (maksimal 100 pesan)." }, { status: 400 });
 
   try {
+    let webResults: Awaited<ReturnType<typeof searchWeb>> = [];
+    if (body.webSearch) {
+      if (!isWebSearchConfigured()) {
+        return NextResponse.json({ error: "Web Search belum dikonfigurasi pada server." }, { status: 503 });
+      }
+      const latestQuestion = [...messages].reverse().find((message) => message.role === "user")?.content || "";
+      webResults = await searchWeb(latestQuestion, request.signal);
+      if (!webResults.length) {
+        return NextResponse.json({ error: "Pencarian web tidak menemukan hasil yang dapat digunakan." }, { status: 502 });
+      }
+    }
+
+    const ollamaMessages: Array<{ role: "system" | "user" | "assistant"; content: string }> =
+      messages.map(({ role, content }) => ({ role, content: content.slice(0, 32_000) }));
+    if (webResults.length) {
+      ollamaMessages.unshift({ role: "system", content: buildWebContext(webResults) });
+    }
+
     const upstream = await ollamaFetch("/api/chat", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         model: body.model?.trim() || getDefaultModel(),
         stream: true,
-        messages: messages.map(({ role, content }) => ({ role, content: content.slice(0, 32_000) })),
+        messages: ollamaMessages,
       }),
       signal: request.signal,
     });
@@ -55,6 +74,9 @@ export async function POST(request: NextRequest) {
               if (chunk.error) throw new Error(chunk.error);
               if (chunk.message?.content) controller.enqueue(encoder.encode(chunk.message.content));
             }
+          }
+          if (webResults.length) {
+            controller.enqueue(encoder.encode(`\n\n### Sumber web\n${formatWebSources(webResults)}`));
           }
           controller.close();
         } catch (error) {

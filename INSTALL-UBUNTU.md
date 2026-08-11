@@ -50,3 +50,15 @@ RX 580 tidak otomatis dipaksa memakai ROCm. Ollama akan memakai backend yang ber
 sudo journalctl -u ollama -n 100 --no-pager
 ```
 
+## Web Search opsional
+
+Setelah instalasi utama berhasil, pasang mesin pencari SearXNG lokal dan aktifkan
+tombol **Web** pada aplikasi dengan:
+
+```bash
+sudo bash install-web-search.sh
+```
+
+SearXNG hanya mendengarkan di `127.0.0.1:8080`; browser LAN tetap mengakses
+aplikasi melalui Nginx pada port 80. Hasil pencarian berasal dari internet dan
+ditambahkan ke konteks Ollama dengan daftar sumber yang dapat diklik.

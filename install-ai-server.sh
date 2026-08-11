@@ -16,9 +16,12 @@ SOURCE_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/local-ai"
 LOG_FILE="/var/log/ruang-ai-install.log"
 
 export DEBIAN_FRONTEND=noninteractive
+export APT_LISTCHANGES_FRONTEND=none
+export NEEDRESTART_MODE=a
 
 log() { printf '\n\033[1;34m[RUANG AI]\033[0m %s\n' "$*" | tee -a "$LOG_FILE"; }
 die() { printf '\n\033[1;31m[ERROR]\033[0m %s\n' "$*" | tee -a "$LOG_FILE" >&2; exit 1; }
+apt_get() { apt-get -o Dpkg::Use-Pty=0 "$@" </dev/null; }
 on_error() {
   local exit_code=$?
   printf '\nInstallation failed at line %s (exit %s). See %s\n' "$1" "$exit_code" "$LOG_FILE" >&2
@@ -45,6 +48,12 @@ touch "$LOG_FILE"
 chmod 600 "$LOG_FILE"
 exec > >(tee -a "$LOG_FILE") 2>&1
 
+if ! command -v curl >/dev/null 2>&1; then
+  log "Memasang curl untuk pemeriksaan awal"
+  apt_get update
+  apt_get install -y ca-certificates curl
+fi
+
 log "Memeriksa koneksi internet dan ruang penyimpanan"
 curl -fsS --connect-timeout 10 https://ollama.com/ >/dev/null || die "Tidak dapat mengakses internet/ollama.com."
 AVAILABLE_KB="$(df --output=avail /opt 2>/dev/null | tail -1 | tr -d ' ')"
@@ -52,8 +61,8 @@ AVAILABLE_KB="$(df --output=avail /opt 2>/dev/null | tail -1 | tr -d ' ')"
 (( AVAILABLE_KB >= 12582912 )) || die "Dibutuhkan minimal 12 GB ruang kosong di /opt (model dapat membutuhkan lebih banyak)."
 
 log "Memasang paket server dasar, firewall, Nginx, dan PostgreSQL"
-apt-get update
-apt-get install -y ca-certificates curl git openssl rsync build-essential nginx ufw \
+apt_get update
+apt_get install -y ca-certificates curl git openssl rsync build-essential nginx ufw \
   openssh-server postgresql postgresql-contrib software-properties-common
 systemctl enable --now ssh nginx postgresql
 hostnamectl set-hostname "$HOST_NAME"
@@ -62,16 +71,16 @@ log "Memasang pgvector"
 PG_MAJOR="$(psql --version | awk '{print $3}' | cut -d. -f1)"
 if ! apt-cache show "postgresql-${PG_MAJOR}-pgvector" >/dev/null 2>&1; then
   add-apt-repository -y universe
-  apt-get update
+  apt_get update
 fi
-apt-get install -y "postgresql-${PG_MAJOR}-pgvector"
+apt_get install -y "postgresql-${PG_MAJOR}-pgvector"
 
 log "Memasang Node.js 22 LTS"
 if ! command -v node >/dev/null 2>&1 || [[ "$(node -p 'Number(process.versions.node.split(`.`)[0])')" -lt 22 ]]; then
   curl -fsSL https://deb.nodesource.com/setup_22.x -o /tmp/nodesource_setup.sh
   bash /tmp/nodesource_setup.sh
   rm -f /tmp/nodesource_setup.sh
-  apt-get install -y nodejs
+  apt_get install -y nodejs
 fi
 node --version
 npm --version
@@ -103,8 +112,10 @@ install -d -o "$APP_USER" -g "$APP_USER" -m 0750 "$APP_DIR"
 ENV_FILE="$APP_DIR/.env.production"
 if [[ -f "$ENV_FILE" ]]; then
   DB_PASSWORD="$(sed -n 's/^POSTGRES_PASSWORD=//p' "$ENV_FILE" | head -1)"
+  SEARXNG_BASE_URL="$(sed -n 's/^SEARXNG_BASE_URL=//p' "$ENV_FILE" | head -1)"
 fi
 DB_PASSWORD="${DB_PASSWORD:-$(openssl rand -hex 24)}"
+SEARXNG_BASE_URL="${SEARXNG_BASE_URL:-}"
 
 if ! runuser -u postgres -- psql -tAc "SELECT 1 FROM pg_roles WHERE rolname='${DB_USER}'" | grep -q 1; then
   runuser -u postgres -- psql -v ON_ERROR_STOP=1 -c "CREATE ROLE \"${DB_USER}\" LOGIN PASSWORD '${DB_PASSWORD}'"
@@ -127,6 +138,9 @@ PORT=${APP_PORT}
 OLLAMA_BASE_URL=http://127.0.0.1:11434
 OLLAMA_MODEL=${AI_MODEL}
 OLLAMA_TIMEOUT_MS=300000
+SEARXNG_BASE_URL=${SEARXNG_BASE_URL}
+WEB_SEARCH_TIMEOUT_MS=15000
+WEB_SEARCH_RESULT_LIMIT=6
 POSTGRES_DB=${DB_NAME}
 POSTGRES_USER=${DB_USER}
 POSTGRES_PASSWORD=${DB_PASSWORD}
