@@ -1,0 +1,60 @@
+@import "tailwindcss";
+
+:root {
+  --ink: #14211b;
+  --muted: #68756e;
+  --paper: #f4f1e9;
+  --panel: #fbfaf6;
+  --line: #dedbd1;
+  --moss: #35624b;
+  --moss-dark: #254a38;
+  --lime: #d8f06d;
+}
+
+@theme inline {
+  --color-background: var(--paper);
+  --color-foreground: var(--ink);
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+}
+
+* { box-sizing: border-box; }
+
+html, body { min-height: 100%; }
+
+body {
+  margin: 0;
+  background:
+    radial-gradient(circle at 78% 12%, rgba(216, 240, 109, .16), transparent 26rem),
+    var(--paper);
+  color: var(--ink);
+  font-family: var(--font-geist-sans), Arial, sans-serif;
+}
+
+button, textarea, select { font: inherit; }
+button { cursor: pointer; }
+
+.prose-ai { color: #26352e; line-height: 1.75; }
+.prose-ai > *:first-child { margin-top: 0; }
+.prose-ai > *:last-child { margin-bottom: 0; }
+.prose-ai p, .prose-ai ul, .prose-ai ol { margin: .65rem 0; }
+.prose-ai ul, .prose-ai ol { padding-left: 1.35rem; }
+.prose-ai li { margin: .25rem 0; }
+.prose-ai h1, .prose-ai h2, .prose-ai h3 { color: var(--ink); font-weight: 650; margin: 1.2rem 0 .45rem; }
+.prose-ai h1 { font-size: 1.35rem; }
+.prose-ai h2 { font-size: 1.15rem; }
+.prose-ai h3 { font-size: 1rem; }
+.prose-ai a { color: var(--moss); text-decoration: underline; text-underline-offset: 3px; }
+.prose-ai blockquote { border-left: 3px solid #a8b6ae; margin: .8rem 0; padding-left: 1rem; color: #526159; }
+.prose-ai code:not(pre code) { border-radius: .35rem; background: #e8ece5; padding: .12rem .32rem; font-family: var(--font-geist-mono); font-size: .88em; }
+.prose-ai pre { overflow-x: auto; border: 1px solid #33443b; border-radius: .8rem; background: #17231d; color: #e9f0eb; padding: 1rem; margin: .9rem 0; }
+.prose-ai pre code { font-family: var(--font-geist-mono); font-size: .84rem; }
+
+@keyframes blink { 0%, 45% { opacity: 1; } 50%, 100% { opacity: .2; } }
+.thinking-dot { animation: blink 1.15s infinite; }
+.thinking-dot:nth-child(2) { animation-delay: .16s; }
+.thinking-dot:nth-child(3) { animation-delay: .32s; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; }
+}
