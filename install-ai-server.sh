@@ -113,9 +113,13 @@ ENV_FILE="$APP_DIR/.env.production"
 if [[ -f "$ENV_FILE" ]]; then
   DB_PASSWORD="$(sed -n 's/^POSTGRES_PASSWORD=//p' "$ENV_FILE" | head -1)"
   SEARXNG_BASE_URL="$(sed -n 's/^SEARXNG_BASE_URL=//p' "$ENV_FILE" | head -1)"
+  AUTH_PASSWORD="$(sed -n 's/^AUTH_PASSWORD=//p' "$ENV_FILE" | head -1)"
+  AUTH_SECRET="$(sed -n 's/^AUTH_SECRET=//p' "$ENV_FILE" | head -1)"
 fi
 DB_PASSWORD="${DB_PASSWORD:-$(openssl rand -hex 24)}"
 SEARXNG_BASE_URL="${SEARXNG_BASE_URL:-}"
+AUTH_PASSWORD="${AUTH_PASSWORD:-$(openssl rand -base64 18 | tr -d '/+=' | head -c 20)}"
+AUTH_SECRET="${AUTH_SECRET:-$(openssl rand -hex 32)}"
 
 if ! runuser -u postgres -- psql -tAc "SELECT 1 FROM pg_roles WHERE rolname='${DB_USER}'" | grep -q 1; then
   runuser -u postgres -- psql -v ON_ERROR_STOP=1 -c "CREATE ROLE \"${DB_USER}\" LOGIN PASSWORD '${DB_PASSWORD}'"
@@ -141,6 +145,10 @@ OLLAMA_TIMEOUT_MS=300000
 SEARXNG_BASE_URL=${SEARXNG_BASE_URL}
 WEB_SEARCH_TIMEOUT_MS=15000
 WEB_SEARCH_RESULT_LIMIT=6
+AUTH_USERNAME=admin
+AUTH_PASSWORD=${AUTH_PASSWORD}
+AUTH_SECRET=${AUTH_SECRET}
+AUTH_SECURE_COOKIE=false
 POSTGRES_DB=${DB_NAME}
 POSTGRES_USER=${DB_USER}
 POSTGRES_PASSWORD=${DB_PASSWORD}
@@ -221,6 +229,8 @@ printf '\n\033[1;32m============================================================
 printf ' INSTALASI RUANG AI BERHASIL\n'
 printf '============================================================\033[0m\n'
 printf 'Buka aplikasi : http://%s\n' "${SERVER_IP:-IP-SERVER}"
+printf 'Login         : admin\n'
+printf 'Kata sandi    : %s\n' "$AUTH_PASSWORD"
 printf 'Model utama   : %s\n' "$AI_MODEL"
 printf 'Health check  : http://%s/api/health\n' "${SERVER_IP:-IP-SERVER}"
 printf 'Status        : sudo systemctl status ruang-ai ollama\n'

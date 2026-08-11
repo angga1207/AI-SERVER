@@ -13,7 +13,7 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Ruang AI — Asisten lokal pribadi",
+  title: "Angga.Ai — Asisten AI pribadi",
   description: "Antarmuka AI pribadi yang terhubung aman ke Ollama di jaringan Anda.",
 };
 

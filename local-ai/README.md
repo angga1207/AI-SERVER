@@ -1,4 +1,4 @@
-# Ruang AI
+# Angga.Ai
 
 Aplikasi Next.js untuk memakai Ollama yang berjalan pada PC AI server lain di jaringan lokal. Browser hanya berkomunikasi dengan Next.js; URL Ollama tidak diekspos sebagai environment variable publik.
 
@@ -11,6 +11,7 @@ npm run dev
 ```
 
 Buka <http://localhost:3000>. Sesuaikan `OLLAMA_BASE_URL` di `.env.local` dengan IP PC server AI.
+Atur juga `AUTH_USERNAME`, `AUTH_PASSWORD`, dan `AUTH_SECRET` sebelum masuk. Jika belum diatur, mode pengembangan memakai `admin` / `ruang-ai`.
 
 ## Persiapan PC server AI
 
@@ -37,10 +38,15 @@ Jangan meneruskan port `11434` ke internet. Untuk akses dari luar rumah, gunakan
 - Daftar model otomatis dari server Ollama
 - Markdown, tabel GFM, dan code block
 - Stop generation dan regenerate
-- Multi-percakapan dengan penyimpanan lokal di browser
+- Multi-percakapan dengan penyimpanan PostgreSQL per akun
 - Status koneksi server dan tampilan responsif
+- Login dengan sesi aman berbasis cookie `HttpOnly`
+- Registrasi akun dengan kata sandi yang di-hash menggunakan `scrypt`
+- Limit permintaan per akun dengan reset otomatis berbasis PostgreSQL
 
-Riwayat saat ini disimpan di `localStorage` laptop. PostgreSQL/RAG/autentikasi belum disertakan karena merupakan fase terpisah pada roadmap server.
+Riwayat dan pesan percakapan disimpan di tabel PostgreSQL `conversations` dan `conversation_messages` secara terpisah untuk setiap akun. Akun hasil registrasi disimpan di tabel `app_users`; seluruh tabel dibuat otomatis menggunakan koneksi `DATABASE_URL`. RAG belum disertakan karena merupakan fase terpisah pada roadmap server.
+
+Limit penggunaan dapat diubah di `src/lib/usage-config.ts` melalui `USAGE_LIMIT` dan `USAGE_RESET_HOURS`. Nilai default adalah 50 permintaan per akun dan reset setiap 6 jam.
 
 ## Installer Ubuntu satu perintah
 
