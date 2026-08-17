@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Image from "next/image";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import type { ChatMessage, Conversation } from "@/lib/types";
+import type { ChatAttachment, ChatMessage, Conversation } from "@/lib/types";
 import { logout } from "@/app/actions";
 import { USAGE_RESET_MS } from "@/lib/usage-config";
 
@@ -32,7 +32,7 @@ function makeId() {
 }
 function titleFrom(text: string) { return text.trim().replace(/\s+/g, " ").slice(0, 42) || "Percakapan baru"; }
 
-function Icon({ name, size = 18 }: { name: "plus" | "chat" | "trash" | "menu" | "send" | "stop" | "refresh" | "copy" | "globe" | "logout"; size?: number }) {
+function Icon({ name, size = 18 }: { name: "plus" | "chat" | "trash" | "menu" | "send" | "stop" | "refresh" | "copy" | "globe" | "logout" | "paperclip" | "close" | "file" | "branch"; size?: number }) {
   const paths = {
     plus: <><path d="M12 5v14M5 12h14" /></>,
     chat: <><path d="M21 15a4 4 0 0 1-4 4H8l-5 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4Z" /></>,
@@ -44,6 +44,10 @@ function Icon({ name, size = 18 }: { name: "plus" | "chat" | "trash" | "menu" | 
     copy: <><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M15 9V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h3" /></>,
     globe: <><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18" /></>,
     logout: <><path d="M10 17l5-5-5-5M15 12H3" /><path d="M14 3h5a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-5" /></>,
+    paperclip: <path d="m21.4 11.6-8.9 8.9a6 6 0 0 1-8.5-8.5l9.2-9.2a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.6-8.6" />,
+    close: <path d="M18 6 6 18M6 6l12 12" />,
+    file: <><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z" /><path d="M14 2v6h6M8 13h8M8 17h5" /></>,
+    branch: <><circle cx="6" cy="5" r="2" /><circle cx="18" cy="6" r="2" /><circle cx="6" cy="19" r="2" /><path d="M6 7v10M8 7.5c5 0 4 8.5 8 8.5M16 16h2v-8" /></>,
   };
   return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name]}</svg>;
 }
@@ -58,6 +62,7 @@ export function ChatWorkspace() {
   const [input, setInput] = useState("");
   const [model, setModel] = useState("llama3.1:8b");
   const [models, setModels] = useState<string[]>(["llama3.1:8b"]);
+  const [visionModels, setVisionModels] = useState<string[]>([]);
   const [online, setOnline] = useState<boolean | null>(null);
   const [webSearch, setWebSearch] = useState(false);
   const [webSearchAvailable, setWebSearchAvailable] = useState(false);
@@ -65,12 +70,17 @@ export function ChatWorkspace() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [error, setError] = useState("");
   const [usage, setUsage] = useState<UsageStatus | null>(null);
+  const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
+  const [uploading, setUploading] = useState(false);
+  const [branchingMessageId, setBranchingMessageId] = useState("");
   const abortRef = useRef<AbortController | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const historyLoadedRef = useRef(false);
 
   const active = useMemo(() => conversations.find((item) => item.id === activeId), [activeId, conversations]);
+  const imageNeedsVision = attachments.some((item) => item.kind === "image") && !visionModels.includes(model);
 
   useEffect(() => {
     if (historyLoadedRef.current) return;
@@ -98,11 +108,12 @@ export function ChatWorkspace() {
   const checkServer = useCallback(async () => {
     try {
       const response = await fetch("/api/models", { cache: "no-store" });
-      const data = await response.json() as { models?: string[]; defaultModel?: string; webSearchEnabled?: boolean; usage?: UsageStatus };
+      const data = await response.json() as { models?: string[]; modelCapabilities?: Record<string, string[]>; defaultModel?: string; webSearchEnabled?: boolean; usage?: UsageStatus };
       setOnline(response.ok);
       setWebSearchAvailable(Boolean(data.webSearchEnabled));
       if (!data.webSearchEnabled) setWebSearch(false);
       if (data.models?.length) setModels(data.models);
+      setVisionModels(Object.entries(data.modelCapabilities || {}).filter(([, capabilities]) => capabilities.includes("vision")).map(([name]) => name));
       if (data.defaultModel) setModel((current) => data.models?.includes(current) ? current : data.defaultModel!);
       if (data.usage) setUsage(data.usage);
     } catch { setOnline(false); }
@@ -161,7 +172,7 @@ export function ChatWorkspace() {
     }
   }
 
-  async function generate(messages: ChatMessage[], conversationId: string, regenerateAnswer = false, conversationTitle?: string) {
+  async function generate(messages: ChatMessage[], conversationId: string, conversationTitle?: string) {
     const assistantId = makeId();
     const controller = new AbortController();
     abortRef.current = controller; setStreaming(true); setError("");
@@ -170,7 +181,7 @@ export function ChatWorkspace() {
     try {
       const response = await fetch("/api/chat", {
         method: "POST", headers: { "Content-Type": "application/json" }, signal: controller.signal,
-        body: JSON.stringify({ model, messages, webSearch, conversationId, title: conversationTitle, regenerate: regenerateAnswer }),
+        body: JSON.stringify({ model, messages, webSearch, conversationId, title: conversationTitle }),
       });
       const remainingHeader = response.headers.get("X-Usage-Remaining");
       if (remainingHeader !== null) {
@@ -207,21 +218,65 @@ export function ChatWorkspace() {
   }
 
   async function submit(text = input) {
-    const content = text.trim();
-    if (!content || streaming || !active || usage?.remaining === 0) return;
-    const userMessage: ChatMessage = { id: makeId(), role: "user", content };
+    const content = text.trim() || (attachments.length ? "Analisis file yang saya lampirkan." : "");
+    if (!content || streaming || uploading || !active || usage?.remaining === 0) return;
+    const userMessage: ChatMessage = { id: makeId(), role: "user", content, attachments: attachments.length ? attachments : undefined };
     const messages = [...active.messages, userMessage];
     const nextTitle = active.messages.length ? active.title : titleFrom(content);
     updateConversation(active.id, (conversation) => ({ ...conversation, title: nextTitle, messages, updatedAt: Date.now() }));
     setInput("");
+    setAttachments([]);
     if (textareaRef.current) textareaRef.current.style.height = "auto";
-    await generate(messages, active.id, false, nextTitle);
+    await generate(messages, active.id, nextTitle);
   }
 
-  function regenerate() {
-    if (!active || streaming) return;
-    const messages = active.messages.at(-1)?.role === "assistant" ? active.messages.slice(0, -1) : active.messages;
-    if (messages.length) generate(messages, active.id, true, active.title);
+  async function uploadFiles(files: FileList | null) {
+    if (!files?.length || uploading) return;
+    const available = Math.max(0, 5 - attachments.length);
+    const selected = Array.from(files).slice(0, available);
+    if (!selected.length) { setError("Maksimal 5 file per pesan."); return; }
+    setUploading(true); setError("");
+    try {
+      const uploaded: ChatAttachment[] = [];
+      for (const file of selected) {
+        const form = new FormData(); form.append("file", file);
+        const response = await fetch("/api/files", { method: "POST", body: form });
+        const data = await response.json() as { attachment?: ChatAttachment; error?: string };
+        if (!response.ok || !data.attachment) throw new Error(`${file.name}: ${data.error || "gagal diunggah"}`);
+        uploaded.push(data.attachment);
+      }
+      setAttachments((current) => [...current, ...uploaded]);
+      if (uploaded.some((item) => item.kind === "image") && !visionModels.includes(model)) {
+        if (visionModels.length) {
+          setModel(visionModels[0]);
+        } else {
+          setError("Belum ada model Vision di server. Pasang model vision di Ollama agar gambar dapat dianalisis.");
+        }
+      }
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "File gagal diunggah.");
+    } finally {
+      setUploading(false);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+    }
+  }
+
+  async function branchFrom(messageId: string) {
+    if (!active || streaming || branchingMessageId) return;
+    setBranchingMessageId(messageId); setError("");
+    try {
+      const response = await fetch(`/api/conversations/${encodeURIComponent(active.id)}/branch`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ messageId }),
+      });
+      const data = await response.json() as { conversation?: Conversation; error?: string };
+      if (!response.ok || !data.conversation) throw new Error(data.error || "Percakapan tidak dapat dicabangkan.");
+      const branch = data.conversation;
+      setConversations((items) => [branch, ...items]);
+      setActiveId(branch.id);
+      await generate(branch.messages, branch.id, branch.title);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Percakapan tidak dapat dicabangkan.");
+    } finally { setBranchingMessageId(""); }
   }
 
   return (
@@ -282,9 +337,8 @@ export function ChatWorkspace() {
             </div>
           ) : (
             <div className="mx-auto max-w-3xl px-4 py-8 sm:px-7">
-              {active.messages.map((message) => <Message key={message.id} message={message} streaming={streaming && message === active.messages.at(-1)} webSearch={webSearch} />)}
-              {error && <div role="alert" className="mb-5 rounded-xl border border-red-400/20 bg-red-500/10 px-4 py-3 text-sm text-red-300"><strong>Koneksi gagal.</strong> {error}</div>}
-              {!streaming && active.messages.at(-1)?.role === "assistant" && <button onClick={regenerate} className="mx-auto flex items-center gap-2 rounded-lg border border-[var(--line)] bg-white/[.025] px-3 py-2 text-xs text-[var(--muted)] hover:border-[#b56cff55] hover:text-[var(--ink)]"><Icon name="refresh" size={14} /> Buat ulang jawaban</button>}
+              {active.messages.map((message) => <Message key={message.id} message={message} streaming={streaming && message === active.messages.at(-1)} webSearch={webSearch} branching={branchingMessageId === message.id} onBranch={branchFrom} />)}
+              {error && <div role="alert" className="mb-5 rounded-xl border border-red-400/20 bg-red-500/10 px-4 py-3 text-sm text-red-300">{error}</div>}
               <div ref={endRef} />
             </div>
           )}
@@ -297,13 +351,19 @@ export function ChatWorkspace() {
               <label className="relative min-w-0">
                 <span className="sr-only">Pilih model</span>
                 <select value={model} onChange={(event) => setModel(event.target.value)} disabled={streaming} className="max-w-[220px] appearance-none rounded-lg border border-[var(--line)] bg-[#15101d] py-1.5 pl-2.5 pr-7 text-[11px] font-medium outline-none transition focus:border-[var(--moss)] disabled:opacity-60">
-                  {models.map((name) => <option key={name}>{name}</option>)}
+                  {models.map((name) => <option key={name} value={name}>{name}{visionModels.includes(name) ? " · Vision" : ""}</option>)}
                 </select>
                 <span className="pointer-events-none absolute right-2.5 top-1 text-xs text-[#718078]">⌄</span>
               </label>
               {usage && <span title={`Reset: ${new Date(usage.resetAt).toLocaleString("id-ID")}`} className={`ml-auto text-[10px] font-medium ${usage.remaining === 0 ? "text-red-300" : "text-[var(--muted)]"}`}>Sisa {usage.remaining}/{usage.limit} · reset {new Date(usage.resetAt).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" })}</span>}
             </div>
+            {attachments.length > 0 && <div className="mb-2 flex gap-2 overflow-x-auto pb-1">
+              {attachments.map((attachment) => <AttachmentChip key={attachment.id} attachment={attachment} onRemove={() => setAttachments((items) => items.filter((item) => item.id !== attachment.id))} />)}
+            </div>}
+            {imageNeedsVision && <div role="alert" className="mb-2 rounded-xl border border-amber-400/20 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">Gambar memerlukan model Vision. Pasang model vision di Ollama, lalu muat ulang daftar model.</div>}
             <div className="flex items-end gap-2 rounded-2xl border border-[var(--line)] bg-[#140e1cf2] p-2.5 shadow-[0_12px_35px_rgba(0,0,0,.25)] transition focus-within:border-[#b56cff77]">
+              <input ref={fileInputRef} type="file" multiple className="sr-only" accept="image/jpeg,image/png,image/webp,image/gif,.pdf,.docx,.xlsx,.csv,.tsv,.txt,.md,.json,.jsonl,.xml,.yaml,.yml,.html,.css,.js,.jsx,.ts,.tsx,.py,.java,.go,.rs,.sql,.log,.ini,.toml,.sh" onChange={(event) => uploadFiles(event.target.files)} />
+              <button type="button" onClick={() => fileInputRef.current?.click()} disabled={streaming || uploading || attachments.length >= 5} aria-label="Lampirkan file" title="Lampirkan gambar atau dokumen (maks. 10 MB)" className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-white/[.05] text-[var(--muted)] transition hover:bg-white/[.08] hover:text-white disabled:cursor-not-allowed disabled:opacity-35"><Icon name="paperclip" size={17} /></button>
               <button
                 type="button"
                 onClick={() => setWebSearch((enabled) => !enabled)}
@@ -315,9 +375,9 @@ export function ChatWorkspace() {
                 <Icon name="globe" size={16} /><span className="hidden sm:inline">Web</span>
               </button>
               <textarea ref={textareaRef} value={input} onChange={(event) => { setInput(event.target.value); event.target.style.height = "auto"; event.target.style.height = `${Math.min(event.target.scrollHeight, 160)}px`; }} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); submit(); } }} rows={1} placeholder="Tulis pesan untuk AI..." className="max-h-40 min-h-10 flex-1 resize-none bg-transparent px-2 py-2.5 text-sm leading-5 outline-none placeholder:text-[#9aa29d]" />
-              {streaming ? <button onClick={() => abortRef.current?.abort()} aria-label="Hentikan jawaban" className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-white/10 text-white hover:bg-white/15"><Icon name="stop" size={16} /></button> : <button onClick={() => submit()} disabled={!input.trim() || usage?.remaining === 0} aria-label="Kirim pesan" title={usage?.remaining === 0 ? "Limit penggunaan habis" : "Kirim pesan"} className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-[var(--moss)] text-white transition hover:bg-[#c98aff] disabled:cursor-not-allowed disabled:opacity-35"><Icon name="send" size={17} /></button>}
+              {streaming ? <button onClick={() => abortRef.current?.abort()} aria-label="Hentikan jawaban" className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-white/10 text-white hover:bg-white/15"><Icon name="stop" size={16} /></button> : <button onClick={() => submit()} disabled={(!input.trim() && !attachments.length) || uploading || imageNeedsVision || usage?.remaining === 0} aria-label="Kirim pesan" title={imageNeedsVision ? "Pilih atau pasang model Vision" : uploading ? "File sedang diproses" : usage?.remaining === 0 ? "Limit penggunaan habis" : "Kirim pesan"} className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-[var(--moss)] text-white transition hover:bg-[#c98aff] disabled:cursor-not-allowed disabled:opacity-35"><Icon name="send" size={17} /></button>}
             </div>
-            <p className="mt-2 text-center text-[10px] text-[#8b948f]">Enter untuk mengirim · Shift + Enter untuk baris baru · AI dapat membuat kesalahan</p>
+            <p className="mt-2 text-center text-[10px] text-[#8b948f]">{uploading ? "Memproses file…" : "Gambar, PDF, DOCX, Excel, CSV, dan teks · maks. 10 MB/file"}</p>
           </div>
         </footer>
       </main>
@@ -325,7 +385,7 @@ export function ChatWorkspace() {
   );
 }
 
-function Message({ message, streaming, webSearch }: { message: ChatMessage; streaming: boolean; webSearch: boolean }) {
+function Message({ message, streaming, webSearch, branching, onBranch }: { message: ChatMessage; streaming: boolean; webSearch: boolean; branching: boolean; onBranch: (messageId: string) => void }) {
   const [copied, setCopied] = useState(false);
   const isUser = message.role === "user";
   async function copy() { await navigator.clipboard.writeText(message.content); setCopied(true); setTimeout(() => setCopied(false), 1200); }
@@ -333,9 +393,26 @@ function Message({ message, streaming, webSearch }: { message: ChatMessage; stre
   return <article className={`group mb-7 flex gap-3.5 ${isUser ? "flex-row-reverse" : ""}`}>
     {isUser ? <div className="grid h-8 w-8 shrink-0 place-items-center rounded-full border border-white/10 bg-white/[.06] text-xs font-semibold text-[#b8adbf]">A</div> : <div className="relative h-8 w-8 shrink-0 overflow-hidden rounded-full border border-[#b56cff44] bg-[#0b0810]"><Image src="/angga-ai-icon.png" alt="Angga.Ai" fill sizes="32px" className="object-cover" /></div>}
     <div className={`min-w-0 ${isUser ? "max-w-[82%] rounded-2xl rounded-tr-md border border-white/[.06] bg-white/[.055] px-4 py-3 text-sm leading-6 text-[#e7dfea]" : "flex-1 pt-1"}`}>
+      {isUser && message.attachments?.length ? <div className="mb-2 grid gap-2 sm:grid-cols-2">{message.attachments.map((attachment) => <AttachmentPreview key={attachment.id} attachment={attachment} />)}</div> : null}
       {isUser ? message.content : message.content ? <div className="prose-ai text-sm"><ReactMarkdown remarkPlugins={[remarkGfm]} components={{ a: ({ href, children }) => <a href={href} target="_blank" rel="noopener noreferrer">{children}</a> }}>{message.content}</ReactMarkdown></div> : <div className="flex h-6 items-center gap-1.5 text-[var(--moss)]"><span className="thinking-dot">●</span><span className="thinking-dot">●</span><span className="thinking-dot">●</span>{webSearch && <span className="ml-1 text-xs text-[var(--muted)]">Mencari web…</span>}</div>}
+      {isUser && <button onClick={() => onBranch(message.id)} disabled={streaming || branching} className="mt-2 flex items-center gap-1.5 text-[10px] text-[#9b8da5] opacity-0 transition hover:text-[var(--ink)] disabled:opacity-40 group-hover:opacity-100 focus:opacity-100"><Icon name="branch" size={12} /> {branching ? "Membuat cabang…" : "Cabangkan dari sini"}</button>}
       {!isUser && message.content && <button onClick={copy} className="mt-2 flex items-center gap-1.5 text-[10px] text-[#8b958f] opacity-0 transition hover:text-[var(--ink)] group-hover:opacity-100 focus:opacity-100"><Icon name="copy" size={12} /> {copied ? "Tersalin" : "Salin"}</button>}
       {streaming && message.content && <span className="ml-1 inline-block h-4 w-1 animate-pulse bg-[var(--moss)] align-middle" />}
     </div>
   </article>;
+}
+
+function formatBytes(size: number) { return size < 1024 * 1024 ? `${Math.ceil(size / 1024)} KB` : `${(size / 1024 / 1024).toFixed(1)} MB`; }
+
+function AttachmentChip({ attachment, onRemove }: { attachment: ChatAttachment; onRemove: () => void }) {
+  return <div className="flex max-w-[240px] shrink-0 items-center gap-2 rounded-xl border border-[var(--line)] bg-[#17101f] p-2 text-xs">
+    {attachment.kind === "image" ? <Image unoptimized width={36} height={36} src={`data:${attachment.mimeType};base64,${attachment.content}`} alt="" className="h-9 w-9 rounded-lg object-cover" /> : <span className="grid h-9 w-9 place-items-center rounded-lg bg-[#b56cff18] text-[var(--moss)]"><Icon name="file" size={17} /></span>}
+    <span className="min-w-0"><span className="block truncate font-medium">{attachment.name}</span><span className="text-[10px] text-[var(--muted)]">{formatBytes(attachment.size)}</span></span>
+    <button onClick={onRemove} aria-label={`Hapus ${attachment.name}`} className="rounded-md p-1 text-[var(--muted)] hover:bg-white/5 hover:text-white"><Icon name="close" size={13} /></button>
+  </div>;
+}
+
+function AttachmentPreview({ attachment }: { attachment: ChatAttachment }) {
+  if (attachment.kind === "image") return <Image unoptimized width={600} height={256} src={`data:${attachment.mimeType};base64,${attachment.content}`} alt={attachment.name} className="max-h-64 w-full rounded-xl object-cover" />;
+  return <div className="flex min-w-0 items-center gap-2 rounded-xl border border-white/10 bg-black/10 p-2.5"><Icon name="file" size={17} /><span className="min-w-0"><span className="block truncate text-xs font-medium">{attachment.name}</span><span className="text-[10px] text-[var(--muted)]">{formatBytes(attachment.size)}</span></span></div>;
 }
